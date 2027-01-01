@@ -8,6 +8,10 @@
 (punctuation) @punctuation
 (preproc) @preproc
 (dollar_keyword) @keyword
+(namespace_identifier) @namespace
+(qualified_identifier name: (identifier) @variable)
+(template_identifier) @function
+(external_identifier) @function
 (boolean) @boolean
 
 [
@@ -30,17 +34,6 @@
   (#eq? @_open "(")
 )
 
-(
-  (source_file
-    (identifier) @function
-    .
-    (operator) @_bang
-    .
-    (punctuation) @_open)
-  (#eq? @_bang "!")
-  (#eq? @_open "(")
-)
-
 (char_literal) @string.special
 
 (parameter
@@ -55,15 +48,24 @@
   name: (identifier) @variable)
 
 (function_call
-  name: (identifier) @function)
+  name: [
+    (identifier) @function
+    (qualified_identifier name: (identifier) @function)
+  ])
 
 "(" @punctuation
 ")" @punctuation
 "," @punctuation
-"!" @operator
+[
+  "let"
+  "local"
+  "in"
+  "begin"
+  "end"
+] @keyword
 
-(source_file
-  (identifier) @variable)
+(source_file (identifier) @variable)
+(let_expression body: (identifier) @variable)
 
 (argument_list
   (identifier) @variable)
@@ -122,17 +124,8 @@
 (pattern_argument_list
   (identifier) @variable)
 
-(
-  (binding_pattern
-    name: (identifier) @constructor)
-  (#match? @constructor "^[A-Z]")
-)
-
-(
-  (binding_pattern
-    name: (identifier) @variable)
-  (#match? @variable "^[a-z_]")
-)
+; A bare case pattern may be either a constructor or a binder.
+; Leave it unclassified rather than guessing from capitalization.
 
 [
   "=>"
