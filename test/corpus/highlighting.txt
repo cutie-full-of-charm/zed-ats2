@@ -1,0 +1,96 @@
+==================
+Nested comments and a comment ending the file
+==================
+
+(* outer (* inner *) tail *)
+val visible = 1
+//// no more ATS
+val hidden = 2
+
+---
+
+(source_file
+  (comment)
+  (binding_header
+    (identifier))
+  (operator)
+  (number)
+  (comment))
+
+==================
+Identifier and number boundaries
+==================
+
+val x' = 42ULL
+val foo$2 = .5
+val n = 0x1.fp3
+val q = $UNSAFE.cast<int>(1)
+
+---
+
+(source_file
+  (binding_header
+    (identifier))
+  (operator)
+  (number)
+  (binding_header
+    (identifier))
+  (operator)
+  (number)
+  (binding_header
+    (identifier))
+  (operator)
+  (number)
+  (binding_header
+    (identifier))
+  (operator)
+  (function_call
+    (template_application
+      (namespace_identifier)
+      (template_identifier)
+      (type))
+    (argument_list
+      (number))))
+
+==================
+Let groups nested declarations and body
+==================
+
+let
+  val x = let in 1 end
+in
+  x
+end
+
+---
+
+(source_file
+  (let_expression
+    (binding_header
+      (identifier))
+    (operator)
+    (let_expression
+      (number))
+    (identifier)))
+
+==================
+Only a percent brace at column zero closes an external block
+==================
+
+%{^2
+const char *marker = "%}";
+/*
+  %}
+*/
+%}
+val x = 1
+
+---
+
+(source_file
+  (c_block
+    (c_content))
+  (binding_header
+    (identifier))
+  (operator)
+  (number))

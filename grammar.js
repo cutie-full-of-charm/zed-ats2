@@ -1,16 +1,57 @@
+const identifier = /[a-zA-Z_][a-zA-Z_0-9'$]*/;
+const exponent = /[eE][+-]?[0-9]+/;
+const floatSuffix = /[fFlL]*/;
+const dollarKeywords = `
+  delay ldelay arrpsz arrptrsize tyrep d2ctype
+  effmask effmask_ntm effmask_exn effmask_ref effmask_wrt effmask_all
+  extern extkind extype extype_struct extval extfcall extmcall literal
+  myfilename mylocation myfunction lst lst_t lst_vt list list_t list_vt
+  rec rec_t rec_vt record record_t record_vt tup tup_t tup_vt tuple tuple_t tuple_vt
+  break continue raise vararg vcopyenv_v vcopyenv_vt showtype tempenver solver_assert solver_verify
+`.trim().split(/\s+/);
+
+// Reject exact builtins as namespace names without rejecting prefixes such as $raiseX.
+function namespaceName() {
+  const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+  const rest = `${letters}0123456789'$`;
+  const builtins = new Set(dollarKeywords);
+  const prefixes = new Set([""]);
+  for (const word of builtins) {
+    for (let end = 1; end <= word.length; end++) prefixes.add(word.slice(0, end));
+  }
+  const starts = [...prefixes].map(prefix => {
+    const next = [...(prefix ? rest : letters)].filter(char => !prefixes.has(prefix + char));
+    return `${prefix}[${next.join("")}]`;
+  });
+  const short = [...prefixes].filter(prefix => prefix && !builtins.has(prefix));
+  return choice(...short, seq(new RegExp(starts.join("|")), /[a-zA-Z_0-9'$]*/));
+}
+
 module.exports = grammar({
   name: "ats2",
   word: $ => $.identifier,
   extras: $ => [/\s/],
+  externals: $ => [
+    $._block_comment, $._float_dot, $._c_open, $.c_content, $._c_close
+  ],
 
   rules: {
-    source_file: $ => repeat(choice(
+    source_file: $ => repeat($._fragment),
+
+    _fragment: $ => choice(
       $.comment,
+      $.let_expression,
+      $.local_block,
+      $.begin_expression,
       $.string,
       $.char_literal,
       $.c_block,
       $.preproc,
       $.dollar_keyword,
+      $.namespace_identifier,
+      $.qualified_identifier,
+      $.template_application,
+      $.external_identifier,
       $.boolean,
       $.function_header,
       $.binding_header,
@@ -24,7 +65,15 @@ module.exports = grammar({
       $.identifier,
       $.operator,
       $.punctuation
-    )),
+    ),
+
+    let_expression: $ => seq(
+      "let", field("declarations", repeat($._fragment)),
+      "in", field("body", repeat($._fragment)), "end"
+    ),
+
+    local_block: $ => seq("local", repeat($._fragment), "in", repeat($._fragment), "end"),
+    begin_expression: $ => seq("begin", repeat($._fragment), "end"),
 
     _type_expression: $ => choice(
       $.type_application,
@@ -90,18 +139,28 @@ module.exports = grammar({
       ")"
     ),
 
-    c_block: $ => token(seq(
-      "%{",
-      repeat(choice(
-        /[^%]/,
-        /%[^}]/
-      )),
-      "%}"
-    )),
+    c_block: $ => seq($._c_open, optional($.c_content), $._c_close),
+
+    _qualifier: $ => seq(field("namespace", $.namespace_identifier), "."),
+    namespace_identifier: _ => token(seq("$", namespaceName())),
+    qualified_identifier: $ => seq($._qualifier, field("name", $.identifier)),
+
+    template_identifier: _ => token(seq(identifier, "<")),
+    external_identifier: _ => token(seq(identifier, "!")),
+
+    template_application: $ => seq(
+      optional($._qualifier),
+      field("name", $.template_identifier),
+      optional($._template_arguments),
+      repeat(seq("><", optional($._template_arguments))),
+      ">"
+    ),
+
+    _template_arguments: $ => seq($._template_argument, repeat(seq(",", $._template_argument))),
+    _template_argument: $ => choice($._type_expression, $.qualified_identifier, $.number),
 
     function_call: $ => prec(2, seq(
-      field("name", $.identifier),
-      optional("!"),
+      field("name", choice($.identifier, $.external_identifier, $.qualified_identifier, $.template_application)),
       field("arguments", $.argument_list)
     )),
 
@@ -247,17 +306,13 @@ module.exports = grammar({
       /#[a-zA-Z_][a-zA-Z_0-9]*/
     )),
 
-    dollar_keyword: $ => token(prec(3,
-      /\$[a-zA-Z_][a-zA-Z_0-9]*/
-    )),
+    dollar_keyword: _ => token(seq("$", choice(...dollarKeywords))),
 
     boolean: $ => choice("true", "false"),
 
-    comment: $ => token(choice(
-      /\/\/[^\n]*/,
-      /\/\*([^*]|\*+[^*/])*\*+\//,
-      /\(\*([^*]|\*+[^*)])*\*+\)/
-    )),
+    comment: $ => choice($._block_comment, $._line_comment, $._eof_comment),
+    _line_comment: _ => token(prec(2, /\/\/[^\n]*/)),
+    _eof_comment: _ => token(prec(3, /\/\/\/\/[\s\S]*/)),
 
 
     string: $ => seq(
@@ -292,7 +347,7 @@ module.exports = grammar({
       "staload", "dynload", "sta", "stacst", "stadef", "stavar",
       "sortdef", "sexpdef", "tkindef",
       "if", "sif", "then", "else", "case", "case+", "case-", "scase", "of",
-      "let", "in", "end", "where", "local", "begin",
+      "where",
       "and", "rec", "as", "op", "lam", "llam", "fix",
       "macdef", "macrodef", "symintr", "symelim", "overload",
       "infix", "infixl", "infixr", "prefix", "postfix", "nonfix",
@@ -311,12 +366,15 @@ module.exports = grammar({
       "vtype", "vt0ype"
     ),
 
-    number: $ => token(choice(
-      /0[xX][0-9a-fA-F]+/,
-      /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/
+    number: $ => choice($._number, seq($._float_dot, $._fraction_digits)),
+    _number: _ => token(choice(
+      seq(/[1-9][0-9]*|0[xX][0-9a-fA-F]+|0[0-7]*/, /[lLuU]*/),
+      seq(/0|[1-9][0-9]*/, choice(seq(/\.[0-9]*/, optional(exponent)), exponent), floatSuffix),
+      seq(/0[xX]/, /[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+/, /[pP][+-]?[0-9]+/, floatSuffix)
     )),
+    _fraction_digits: _ => token.immediate(seq(/[0-9]+/, optional(exponent), floatSuffix)),
 
-    identifier: $ => /[a-zA-Z_][a-zA-Z_0-9]*/,
+    identifier: _ => identifier,
 
     operator: $ => /[+\-*\/=<>!&|%^~?:@#$]+/,
 

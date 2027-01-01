@@ -1,0 +1,16 @@
+{
+  "grammars": [
+    {
+      "name": "ats2",
+      "scope": "source.ats2",
+      "path": ".",
+      "file-types": ["dats", "sats", "hats"],
+      "highlights": "languages/ats2/highlights.scm",
+      "injections": "languages/ats2/injections.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.2.0",
+    "license": "MPL-2.0"
+  }
+}
